@@ -1,3 +1,17 @@
+## 2026.50.0 - 2026-12-10
+
+### Features
+- add non-blocking variants of the shared-account API reads (`a96dba6`)
+
+### Fixes
+- log which Vault economy is in use (`6db8506`)
+- follow Vault's current economy provider (#25) (`19dfc2a`)
+- prune the bank ledger per account in batches, and only at startup (`85b6e75`)
+- reload changed bank accounts with one query per 500 ids (`814fefc`)
+- look up uncached /bank transfer and admin names off the main thread (`244014f`)
+- build head:<name> menu items from a name-only profile (`30b0396`)
+- look up /bank pay and admin target names without a blocking Mojang request (`143a45a`)
+
 ## 2026.42.0 - 2026-10-13
 
 ### Features
