@@ -17,6 +17,7 @@ public final class VaultHook {
             return false;
         }
         RegisteredServiceProvider<Economy> provider = plugin.getServer().getServicesManager().getRegistration(Economy.class);
+        announce(provider);
         if (provider == null) {
             return false;
         }
@@ -31,9 +32,22 @@ public final class VaultHook {
      */
     public Economy getEconomy() {
         RegisteredServiceProvider<Economy> provider = plugin.getServer().getServicesManager().getRegistration(Economy.class);
+        announce(provider);
         if (provider != null && provider.getProvider() != null) {
             economy = provider.getProvider();
         }
         return economy;
+    }
+
+    // the economy last named in the log, so a provider is announced once and again only when it changes
+    private Economy announced;
+
+    private void announce(RegisteredServiceProvider<Economy> rsp) {
+        Economy found = rsp == null ? null : rsp.getProvider();
+        if (found != null && found != announced) {
+            announced = found;
+            plugin.getLogger()
+                    .info("Using Vault economy '" + found.getName() + "' from " + rsp.getPlugin().getName() + ".");
+        }
     }
 }
