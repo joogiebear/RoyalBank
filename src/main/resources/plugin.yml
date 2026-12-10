@@ -16,6 +16,8 @@ softdepend:
   - EcoItems
   - PlaceholderAPI
   - EconGuard
+  - EcoBits
+  - RoyalEconomy
 commands:
   bank:
     description: RoyalBank player banking command.
