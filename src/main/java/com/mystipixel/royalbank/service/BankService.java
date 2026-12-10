@@ -21,6 +21,7 @@ import com.mystipixel.royalbank.util.Amounts;
 import com.mystipixel.royalbank.util.Text;
 import com.mystipixel.royalcommon.storage.BusyGuard;
 import com.mystipixel.royalcommon.storage.DbExecutor;
+import net.milkbowl.vault.economy.Economy;
 import net.milkbowl.vault.economy.EconomyResponse;
 import org.bukkit.Bukkit;
 import org.bukkit.NamespacedKey;
@@ -340,8 +341,8 @@ public final class BankService implements Listener, RoyalBankAPI {
         }
     }
 
-    private boolean compensateDeposit(Player player, double amount, String operation) {
-        EconomyResponse response = vaultHook.getEconomy().depositPlayer(player, amount);
+    private boolean compensateDeposit(Economy eco, Player player, double amount, String operation) {
+        EconomyResponse response = eco.depositPlayer(player, amount);
         if (!response.transactionSuccess()) {
             plugin.getLogger().severe("RoyalBank: FAILED to refund " + money(amount) + " to " + player.getName()
                     + " (" + player.getUniqueId() + ") after a failed " + operation + " save. MANUAL RECONCILIATION NEEDED. Vault: " + response.errorMessage);
@@ -393,11 +394,13 @@ public final class BankService implements Listener, RoyalBankAPI {
             return done(OperationResult.fail("deposit.bank-full"));
         }
 
-        if (!vaultHook.getEconomy().has(player, charge)) {
+        // one provider for the whole operation, so a refund goes back where the money came from
+        Economy eco = vaultHook.getEconomy();
+        if (!eco.has(player, charge)) {
             return done(OperationResult.fail("deposit.not-enough-money"));
         }
 
-        EconomyResponse response = vaultHook.getEconomy().withdrawPlayer(player, charge);
+        EconomyResponse response = eco.withdrawPlayer(player, charge);
         if (!response.transactionSuccess()) {
             return done(OperationResult.fail("deposit.failed", "reason", String.valueOf(response.errorMessage)));
         }
@@ -426,7 +429,7 @@ public final class BankService implements Listener, RoyalBankAPI {
             return BankDatabase.Change.write(updated, rows, new Outcome(result, current.balance(), principal, paidBonus));
         })).thenApply(saved -> {
             if (saved.isEmpty() || !saved.get().written()) {
-                boolean refunded = compensateDeposit(player, charge, "deposit");
+                boolean refunded = compensateDeposit(eco, player, charge, "deposit");
                 if (!refunded) {
                     return OperationResult.fail("deposit.needs-staff");
                 }
@@ -724,10 +727,12 @@ public final class BankService implements Listener, RoyalBankAPI {
         if (charge <= 0.0) {
             return done(OperationResult.fail("account.deposit.bank-full"));
         }
-        if (!vaultHook.getEconomy().has(purse, charge)) {
+        // one provider for the whole operation, so a refund goes back where the money came from
+        Economy eco = vaultHook.getEconomy();
+        if (!eco.has(purse, charge)) {
             return done(OperationResult.fail("account.deposit.not-enough-money"));
         }
-        EconomyResponse response = vaultHook.getEconomy().withdrawPlayer(purse, charge);
+        EconomyResponse response = eco.withdrawPlayer(purse, charge);
         if (!response.transactionSuccess()) {
             return done(OperationResult.fail("deposit.failed", "reason", String.valueOf(response.errorMessage)));
         }
@@ -747,7 +752,7 @@ public final class BankService implements Listener, RoyalBankAPI {
                     new Outcome(OperationResult.silent(), current.balance(), newBalance, 0.0));
         })).thenApply(saved -> {
             if (saved.isEmpty() || !saved.get().written()) {
-                compensateDeposit(purse, charge, "account deposit");
+                compensateDeposit(eco, purse, charge, "account deposit");
                 return saved.isEmpty() ? OperationResult.fail("account.deposit.refunded") : saved.get().result().result();
             }
             Outcome outcome = saved.get().result();
@@ -883,14 +888,16 @@ public final class BankService implements Listener, RoyalBankAPI {
         if (next == null) {
             return done(OperationResult.fail("account.upgrade.max-level"));
         }
-        if (!vaultHook.getEconomy().has(purse, next.upgradeMoneyCost())) {
+        // one provider for the whole operation, so a refund goes back where the money came from
+        Economy eco = vaultHook.getEconomy();
+        if (!eco.has(purse, next.upgradeMoneyCost())) {
             return done(OperationResult.fail("account.upgrade.not-enough-money", "cost", money(next.upgradeMoneyCost())));
         }
         List<String> missing = getMissingItems(purse, next.itemRequirements());
         if (!missing.isEmpty()) {
             return done(OperationResult.fail("upgrade.missing-items", "items", joinItems(missing)));
         }
-        EconomyResponse response = vaultHook.getEconomy().withdrawPlayer(purse, next.upgradeMoneyCost());
+        EconomyResponse response = eco.withdrawPlayer(purse, next.upgradeMoneyCost());
         if (!response.transactionSuccess()) {
             return done(OperationResult.fail("upgrade.failed", "reason", String.valueOf(response.errorMessage)));
         }
@@ -899,7 +906,7 @@ public final class BankService implements Listener, RoyalBankAPI {
                 levelUp(current, account.level(), next, "COOP_UPGRADE", "account.upgrade.max-level", OperationResult.silent())))
                 .thenCompose(saved -> {
                     if (saved.isEmpty() || !saved.get().written()) {
-                        compensateDeposit(purse, next.upgradeMoneyCost(), "account upgrade");
+                        compensateDeposit(eco, purse, next.upgradeMoneyCost(), "account upgrade");
                         return done(saved.isEmpty() ? OperationResult.fail("upgrade.refunded") : saved.get().result().result());
                     }
                     if (stillHasItems(purse, next.itemRequirements())) {
@@ -912,7 +919,7 @@ public final class BankService implements Listener, RoyalBankAPI {
                             logKeptUpgrade(purse, accountId);
                             return OperationResult.silent();
                         }
-                        compensateDeposit(purse, next.upgradeMoneyCost(), "account upgrade");
+                        compensateDeposit(eco, purse, next.upgradeMoneyCost(), "account upgrade");
                         return OperationResult.fail("upgrade.missing-items", "items", joinItems(getMissingItems(purse, next.itemRequirements())));
                     });
                 });
@@ -959,7 +966,9 @@ public final class BankService implements Listener, RoyalBankAPI {
             return done(OperationResult.fail("upgrade.locked", "required", money(getUpgradeUnlockCombinedBalance())));
         }
 
-        if (!vaultHook.getEconomy().has(player, nextLevel.upgradeMoneyCost())) {
+        // one provider for the whole operation, so a refund goes back where the money came from
+        Economy eco = vaultHook.getEconomy();
+        if (!eco.has(player, nextLevel.upgradeMoneyCost())) {
             return done(OperationResult.fail("upgrade.not-enough-money", "cost", money(nextLevel.upgradeMoneyCost())));
         }
 
@@ -968,7 +977,7 @@ public final class BankService implements Listener, RoyalBankAPI {
             return done(OperationResult.fail("upgrade.missing-items", "items", joinItems(missingItems)));
         }
 
-        EconomyResponse response = vaultHook.getEconomy().withdrawPlayer(player, nextLevel.upgradeMoneyCost());
+        EconomyResponse response = eco.withdrawPlayer(player, nextLevel.upgradeMoneyCost());
         if (!response.transactionSuccess()) {
             return done(OperationResult.fail("upgrade.failed", "reason", String.valueOf(response.errorMessage)));
         }
@@ -979,7 +988,7 @@ public final class BankService implements Listener, RoyalBankAPI {
                         OperationResult.success("upgrade.success", "level_name", nextLevel.name())))).thenCompose(saved -> {
             if (saved.isEmpty() || !saved.get().written()) {
                 // items have not been removed yet, so refunding the money is enough
-                boolean refunded = compensateDeposit(player, nextLevel.upgradeMoneyCost(), "upgrade");
+                boolean refunded = compensateDeposit(eco, player, nextLevel.upgradeMoneyCost(), "upgrade");
                 if (!refunded) {
                     return done(OperationResult.fail("upgrade.needs-staff"));
                 }
@@ -1000,7 +1009,7 @@ public final class BankService implements Listener, RoyalBankAPI {
                     return saved.get().result().result();
                 }
                 cacheIfOnline(undone.get().account());
-                if (!compensateDeposit(player, nextLevel.upgradeMoneyCost(), "upgrade")) {
+                if (!compensateDeposit(eco, player, nextLevel.upgradeMoneyCost(), "upgrade")) {
                     return OperationResult.fail("upgrade.needs-staff");
                 }
                 return OperationResult.fail("upgrade.missing-items", "items", joinItems(getMissingItems(player, nextLevel.itemRequirements())));

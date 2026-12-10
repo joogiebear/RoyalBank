@@ -174,7 +174,7 @@ public final class BankDatabase {
                 hikari.setDataSourceProperties(SqliteSettings.properties());
             }
 
-            this.pool = new HikariDataSource(hikari);
+            this.pool = openPool(hikari);
             this.dataSource = wrap.apply(pool);
             this.db = new TxRunner(dataSource, TRANSACTION_ATTEMPTS);
             migrate();
@@ -188,6 +188,22 @@ public final class BankDatabase {
                 dataSource = null;
             }
             return false;
+        }
+    }
+
+    // Switching a fresh SQLite file to WAL takes a lock that busy_timeout doesn't cover, so a second
+    // server opening the same file at the same moment gets SQLITE_BUSY at once. Try again a few times.
+    private HikariDataSource openPool(HikariConfig hikari) throws InterruptedException {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return new HikariDataSource(hikari);
+            } catch (RuntimeException failed) {
+                String message = String.valueOf(failed.getMessage());
+                if (type != Type.SQLITE || !message.contains("SQLITE_BUSY") || attempt >= 10) {
+                    throw failed;
+                }
+                Thread.sleep(200L * attempt);
+            }
         }
     }
 
