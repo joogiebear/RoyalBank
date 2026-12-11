@@ -1,3 +1,8 @@
+## 2026.50.1 - 2026-12-11
+
+### Features
+- mayor perks can scale bank interest (`e095a54`)
+
 ## 2026.50.0 - 2026-12-10
 
 ### Features
