@@ -118,6 +118,29 @@ class BankServiceInterestTest {
     }
 
     @Test
+    void mayorMultiplierScalesTheRateAndTheCapsStillApply() {
+        assertEquals(30_000.0, service.calculateInterest(1_000_000.0, LEVEL, 1.5), 1e-6);
+        assertEquals(10_000.0, service.calculateInterest(1_000_000.0, LEVEL, 0.5), 1e-6);
+        // 2% of 40M is 800k, doubled it would be 1.6M: the level's max-interest of 1M wins
+        assertEquals(1_000_000.0, service.calculateInterest(40_000_000.0, LEVEL, 2.0), 1e-6);
+        // without RoyalMayors the plain call is unchanged
+        assertEquals(1.0, service.interestMultiplier());
+        assertEquals(20_000.0, service.calculateInterest(1_000_000.0, LEVEL), 1e-6);
+    }
+
+    @Test
+    void mayorMultiplierIsClampedToConfig() {
+        assertEquals(2.0, BankService.clampInterestMultiplier(5.0, 2.0));
+        assertEquals(1.25, BankService.clampInterestMultiplier(1.25, 2.0));
+        assertEquals(1.5, BankService.clampInterestMultiplier(3.0, 1.5));
+        assertEquals(0.5, BankService.clampInterestMultiplier(0.05, 2.0));
+        assertEquals(0.8, BankService.clampInterestMultiplier(0.8, 2.0));
+        // a max under 1.0 would turn every claim into a cut, so it counts as 1.0
+        assertEquals(1.0, BankService.clampInterestMultiplier(1.4, 0.7));
+        assertEquals(2.0, BankService.clampInterestMultiplier(9.0, Double.NaN));
+    }
+
+    @Test
     void oneBankrollPassedAroundAltsEarnsOnce() {
         Player main = player("Main", 1_000_000.0);
         Player alt1 = player("Alt1", 0.0);

@@ -14,6 +14,7 @@ import com.mystipixel.royalbank.data.BankAccount;
 import com.mystipixel.royalbank.data.BankDatabase;
 import com.mystipixel.royalbank.data.BankTransaction;
 import com.mystipixel.royalbank.data.CoopContribution;
+import com.mystipixel.royalbank.hooks.RoyalMayorsHook;
 import com.mystipixel.royalbank.hooks.VaultHook;
 import com.mystipixel.royalbank.message.MessageManager;
 import com.mystipixel.royalbank.security.AbuseMonitor;
@@ -67,6 +68,10 @@ import java.util.logging.Level;
  */
 public final class BankService implements Listener, RoyalBankAPI {
     private static final long DEFAULT_INTEREST_COOLDOWN_HOURS = 31L;
+    // a mayor perk may lower the interest rate, but never below half
+    static final double MAYOR_INTEREST_MIN = 0.5;
+    static final double DEFAULT_MAYOR_INTEREST_MAX = 2.0;
+    private static final String MAYOR_INTEREST_KEY = "bank_interest";
     // how long a login waits for its account before joining without it (it is then loaded after the join)
     private static final long LOGIN_LOAD_TIMEOUT_SECONDS = 10L;
     // a login that never turned into a join (kicked, banned) leaves its preloaded row this long at most
@@ -80,6 +85,7 @@ public final class BankService implements Listener, RoyalBankAPI {
     private final AbuseMonitor abuseMonitor;
     private final MessageManager messages;
     private final DbExecutor db;
+    private final RoyalMayorsHook mayors;
     private AuditSink auditSink;
 
     // online players only, for display; every change writes the DB first, then refreshes this from the committed row
@@ -100,6 +106,7 @@ public final class BankService implements Listener, RoyalBankAPI {
         this.vaultHook = vaultHook;
         this.messages = messages;
         this.db = db;
+        this.mayors = new RoyalMayorsHook(plugin.getLogger());
         this.abuseMonitor = new AbuseMonitor(plugin, messages);
         this.auditSink = new LocalAuditSink(abuseMonitor);
     }
@@ -1026,7 +1033,8 @@ public final class BankService implements Listener, RoyalBankAPI {
     }
 
     // what a claim does to this account
-    private BankDatabase.Change<InterestClaim> interestRule(BankAccount account, long now, boolean manual, boolean payToBank) {
+    private BankDatabase.Change<InterestClaim> interestRule(BankAccount account, long now, boolean manual, boolean payToBank,
+                                                            double rateMultiplier) {
         long cooldownSeconds = interestCooldownHours() * 3600L;
         long nextAllowed = account.lastInterestClaim() + cooldownSeconds;
         if (account.lastInterestClaim() > 0 && now < nextAllowed) {
@@ -1035,11 +1043,11 @@ public final class BankService implements Listener, RoyalBankAPI {
         }
 
         BankLevel level = getEffectiveLevel(account.level());
-        double interest = round(nextInterest(account, level));
+        double interest = round(calculateInterest(account.minBalanceSinceClaim(), level, rateMultiplier));
 
         if (interest <= 0) {
             // keep the cooldown when the balance itself earns nothing, so an auto-claim on an empty bank costs nothing
-            if (round(calculateInterest(account.balance(), level)) <= 0) {
+            if (round(calculateInterest(account.balance(), level, rateMultiplier)) <= 0) {
                 return BankDatabase.Change.none(InterestClaim.of(
                         manual ? OperationResult.success("interest.nothing-earned") : OperationResult.silent()));
             }
@@ -1090,9 +1098,11 @@ public final class BankService implements Listener, RoyalBankAPI {
 
         long now = Instant.now().getEpochSecond();
         boolean payToBank = plugin.getConfig().getBoolean("settings.pay-interest-to-bank", true);
+        // read here on the main thread; the claim itself runs on the database thread
+        double rateMultiplier = interestMultiplier();
         BankDatabase.NewAccount key = personal(player);
         return this.<InterestClaim>save(false, "interest claim for " + key.username(),
-                () -> database.change(key, current -> interestRule(current, now, manual, payToBank))).thenCompose(saved -> {
+                () -> database.change(key, current -> interestRule(current, now, manual, payToBank, rateMultiplier))).thenCompose(saved -> {
             if (saved.isEmpty()) {
                 return done(OperationResult.fail("interest.not-saved"));
             }
@@ -1360,11 +1370,18 @@ public final class BankService implements Listener, RoyalBankAPI {
         return calculateInterest(account.minBalanceSinceClaim(), level);
     }
 
+    // uses the current mayor multiplier, so call it on the main thread
     public double calculateInterest(double balance, BankLevel level) {
+        return calculateInterest(balance, level, interestMultiplier());
+    }
+
+    // rateMultiplier scales every tranche's rate; the level and per-claim caps still apply afterwards
+    double calculateInterest(double balance, BankLevel level, double rateMultiplier) {
         double interest = 0.0;
         for (InterestTranche tranche : level.interestTranches()) {
             interest += tranche.calculate(balance);
         }
+        interest *= rateMultiplier;
         // A negative max-interest means "no per-level cap"; 0 means "no interest for this tier".
         double levelCap = level.maxInterest() < 0.0 ? Double.MAX_VALUE : level.maxInterest();
         if (plugin.getConfig().getBoolean("settings.max-daily-interest.enabled", true)) {
@@ -1374,6 +1391,17 @@ public final class BankService implements Listener, RoyalBankAPI {
             }
         }
         return Math.min(interest, levelCap);
+    }
+
+    /** The sitting mayor's interest multiplier, 1.0 without RoyalMayors. Main thread. */
+    public double interestMultiplier() {
+        double max = plugin.getConfig().getDouble("interest.mayor-multiplier-max", DEFAULT_MAYOR_INTEREST_MAX);
+        return clampInterestMultiplier(mayors.serverMultiplier(MAYOR_INTEREST_KEY), max);
+    }
+
+    static double clampInterestMultiplier(double raw, double configuredMax) {
+        double max = Double.isFinite(configuredMax) ? Math.max(1.0, configuredMax) : DEFAULT_MAYOR_INTEREST_MAX;
+        return RoyalMayorsHook.clamp(raw, MAYOR_INTEREST_MIN, max);
     }
 
     public boolean hasUpgradeUnlocked(Player player) {

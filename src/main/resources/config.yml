@@ -37,6 +37,11 @@ settings:
     # min-playtime-hours, or RMT alts just move money through the bank. 0 = off.
     min-playtime-hours: 0.0
 
+# RoyalMayors perks. A mayor can raise (or lower) the interest rate; this is the most it can multiply it by.
+# The lowest is always x0.5. max-daily-interest and each level's max-interest still cap every claim.
+interest:
+  mayor-multiplier-max: 2.0
+
 transactions:
   max-per-player: 100
   prune-on-startup: true

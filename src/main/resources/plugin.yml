@@ -18,6 +18,7 @@ softdepend:
   - EconGuard
   - EcoBits
   - RoyalEconomy
+  - RoyalMayors
 commands:
   bank:
     description: RoyalBank player banking command.
